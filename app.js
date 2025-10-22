@@ -3,6 +3,8 @@ import * as React from "react";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 
+
+
 // Pantallas
 import LoginUsuarios from "./LoginUsuarios";
 import SeleccionMesa from "./SeleccionMesa";
@@ -17,13 +19,18 @@ import ConfiguracionGeneral from "./ConfiguracionGeneral";
 import ConfigMesas from "./ConfigMesas";
 import ConfigMozos from "./ConfigMozos";
 import ConfigMenu from "./ConfigMenu";
+import Delivery from "./Delivery";
+import Compras from "./Compras";
+import Inventario from "./Inventario";
+import StockPiezas from "./StockPiezas";
 
 const Stack = createNativeStackNavigator();
 
 export default function App() {
   return (
     <NavigationContainer>
-      <Stack.Navigator
+     
+ <Stack.Navigator
         initialRouteName="LoginUsuarios" // 🔑 Primera pantalla
         screenOptions={{
           headerStyle: { backgroundColor: "#1b2445" },
@@ -122,10 +129,27 @@ export default function App() {
           component={ConfigMenu}
           options={{ title: "Configurar Menú" }}
         />
-
-
+        <Stack.Screen 
+        name="Delivery" 
+        component={Delivery} 
+        />
+        <Stack.Screen
+         name="Compras"
+         component={Compras} 
+         />
+        <Stack.Screen 
+        name="Inventario" 
+        component={Inventario} 
+        />
+        <Stack.Screen
+         name="StockPiezas"
+          component={StockPiezas}
+           />
 
       </Stack.Navigator>
+
+
     </NavigationContainer>
   );
 }
+

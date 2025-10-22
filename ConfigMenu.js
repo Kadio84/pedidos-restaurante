@@ -1,4 +1,4 @@
-// 📄 ConfigMenu.js — gestión completa del menú con categorías y edición
+// 📄 ConfigMenu.js — versión estable con categorías flexibles y scroll horizontal
 import React, { useEffect, useState } from "react";
 import {
   View,
@@ -12,95 +12,99 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { db } from "./firebaseConfig";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { collection, getDocs, doc, setDoc, deleteDoc } from "firebase/firestore";
+import uuid from "react-native-uuid";
 
 export default function ConfigMenu({ navigation }) {
   const [menu, setMenu] = useState([]);
   const [nuevoPlato, setNuevoPlato] = useState("");
   const [precioPlato, setPrecioPlato] = useState("");
-  const [categoria, setCategoria] = useState("Platos");
+  const [categoria, setCategoria] = useState("Broaster");
   const [editando, setEditando] = useState(null);
   const [nombreEditado, setNombreEditado] = useState("");
   const [precioEditado, setPrecioEditado] = useState("");
-  const [categoriaEditada, setCategoriaEditada] = useState("Platos");
+  const [categoriaEditada, setCategoriaEditada] = useState("Broaster");
 
-  const CATEGORIES = ["Entradas", "Platos", "Bebidas", "Postres"];
+  const CATEGORIES = [
+    "Broaster",
+    "Mostribroster",
+    "Salchibroster",
+    "Salchipapa",
+    "Hamburguesas",
+    "Chaufa y adicionales",
+    "Adicionales",
+    "Bebidas",
+    "Bebidas calientes",
+  ];
 
-  // 🔄 Cargar menú desde Firestore o local
-  useEffect(() => {
-    const cargar = async () => {
-      try {
-        const ref = doc(db, "CONFIG", "GENERAL");
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          const data = snap.data();
-          setMenu(data.menu || []);
-          await AsyncStorage.setItem("MENU", JSON.stringify(data.menu || []));
-        } else {
-          const local = await AsyncStorage.getItem("MENU");
-          if (local) setMenu(JSON.parse(local));
-        }
-      } catch (error) {
-        console.error("⚠️ Error cargando menú:", error);
-      }
-    };
-    cargar();
-  }, []);
-
-  // 💾 Guardar en Firestore y local
-  const guardarMenu = async (nuevoMenu) => {
+  // 🔄 Cargar menú desde Firestore
+  const cargarMenu = async () => {
     try {
-      setMenu(nuevoMenu);
-      await AsyncStorage.setItem("MENU", JSON.stringify(nuevoMenu));
-
-      const ref = doc(db, "CONFIG", "GENERAL");
-      const snap = await getDoc(ref);
-      const data = snap.exists() ? snap.data() : {};
-      await setDoc(ref, { ...data, menu: nuevoMenu }, { merge: true });
+      const snapshot = await getDocs(collection(db, "MENU"));
+      const items = snapshot.docs.map((d) => d.data());
+      setMenu(items);
+      await AsyncStorage.setItem("MENU", JSON.stringify(items));
     } catch (error) {
-      Alert.alert("⚠️ Error", "No se pudieron guardar los cambios.");
+      console.error("⚠️ Error cargando menú:", error);
     }
   };
 
-  // ➕ Agregar nuevo plato
-  const agregarPlato = () => {
+  useEffect(() => {
+    cargarMenu();
+  }, []);
+
+  // 💾 Agregar nuevo plato
+  const agregarPlato = async () => {
     if (!nuevoPlato.trim() || !precioPlato.trim()) {
       Alert.alert("⚠️ Incompleto", "Completa nombre y precio del plato.");
       return;
     }
 
     const nuevo = {
-      id: "P" + (menu.length + 1),
+      id: uuid.v4(),
       name: nuevoPlato.trim(),
       price: parseFloat(precioPlato),
       category: categoria,
+      stock: 0,
+      updatedAt: new Date().toISOString(),
     };
 
-    const nuevoMenu = [...menu, nuevo];
-    guardarMenu(nuevoMenu);
-    setNuevoPlato("");
-    setPrecioPlato("");
+    try {
+      await setDoc(doc(db, "MENU", nuevo.id), nuevo);
+      const nuevoMenu = [...menu, nuevo];
+      setMenu(nuevoMenu);
+      await AsyncStorage.setItem("MENU", JSON.stringify(nuevoMenu));
+      setNuevoPlato("");
+      setPrecioPlato("");
+    } catch (error) {
+      Alert.alert("⚠️ Error", "No se pudo guardar el plato.");
+    }
   };
 
   // ✏️ Guardar edición
-  const guardarEdicion = () => {
+  const guardarEdicion = async () => {
     if (!nombreEditado.trim() || !precioEditado.trim()) return;
 
-    const actualizado = menu.map((p, i) =>
-      i === editando
-        ? {
-            ...p,
-            name: nombreEditado.trim(),
-            price: parseFloat(precioEditado),
-            category: categoriaEditada,
-          }
-        : p
-    );
+    try {
+      const plato = menu[editando];
+      const actualizado = {
+        ...plato,
+        name: nombreEditado.trim(),
+        price: parseFloat(precioEditado),
+        category: categoriaEditada,
+        updatedAt: new Date().toISOString(),
+      };
 
-    guardarMenu(actualizado);
-    setEditando(null);
-    setNombreEditado("");
-    setPrecioEditado("");
+      await setDoc(doc(db, "MENU", actualizado.id), actualizado);
+
+      const nuevoMenu = [...menu];
+      nuevoMenu[editando] = actualizado;
+      setMenu(nuevoMenu);
+      await AsyncStorage.setItem("MENU", JSON.stringify(nuevoMenu));
+      setEditando(null);
+    } catch (error) {
+      console.error("Error al editar plato:", error);
+    }
   };
 
   // ❌ Eliminar plato
@@ -110,9 +114,15 @@ export default function ConfigMenu({ navigation }) {
       {
         text: "Eliminar",
         style: "destructive",
-        onPress: () => {
-          const nuevoMenu = menu.filter((p) => p.id !== plato.id);
-          guardarMenu(nuevoMenu);
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, "MENU", plato.id));
+            const nuevoMenu = menu.filter((p) => p.id !== plato.id);
+            setMenu(nuevoMenu);
+            await AsyncStorage.setItem("MENU", JSON.stringify(nuevoMenu));
+          } catch (error) {
+            Alert.alert("⚠️ Error", "No se pudo eliminar el plato.");
+          }
         },
       },
     ]);
@@ -128,7 +138,12 @@ export default function ConfigMenu({ navigation }) {
             <Text style={styles.categoryTitle}>{cat}</Text>
 
             {menu
-              .filter((p) => p.category === cat)
+              // 🧩 Comparación flexible (ignora mayúsculas/minúsculas)
+              .filter(
+                (p) =>
+                  p.category &&
+                  p.category.toLowerCase() === cat.toLowerCase()
+              )
               .map((p, i) => (
                 <View key={p.id} style={styles.row}>
                   {editando === i ? (
@@ -205,43 +220,31 @@ export default function ConfigMenu({ navigation }) {
             onChangeText={setPrecioPlato}
           />
 
-          <View style={styles.rolesRow}>
+          {/* 🔹 Scroll horizontal para categorías */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.rolesRow}
+          >
             {CATEGORIES.map((c) => (
               <TouchableOpacity
                 key={c}
-                style={[
-                  styles.rolBtn,
-                  categoria === c && styles.rolBtnActive,
-                ]}
+                style={[styles.rolBtn, categoria === c && styles.rolBtnActive]}
                 onPress={() => setCategoria(c)}
               >
                 <Text
-                  style={[
-                    styles.rolText,
-                    categoria === c && styles.rolTextActive,
-                  ]}
+                  style={[styles.rolText, categoria === c && styles.rolTextActive]}
                 >
                   {c}
                 </Text>
               </TouchableOpacity>
             ))}
-          </View>
+          </ScrollView>
 
-          <TouchableOpacity
-            style={[styles.btnAdd]}
-            onPress={agregarPlato}
-          >
+          <TouchableOpacity style={styles.btnAdd} onPress={agregarPlato}>
             <Text style={styles.btnAddText}>Guardar plato</Text>
           </TouchableOpacity>
         </View>
-
-        {/* 🔙 Volver */}
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => navigation.navigate("ConfiguracionGeneral")}
-        >
-          <Text style={styles.backText}>⬅️ Volver</Text>
-        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -258,13 +261,6 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     textAlign: "center",
   },
-  section: {
-    backgroundColor: "#1a1d33",
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 10,
-  },
-  subtitle: { color: "#9cf", fontWeight: "bold", marginBottom: 8 },
   categoryBlock: { marginBottom: 10 },
   categoryTitle: {
     color: "#4c5cff",
@@ -297,14 +293,15 @@ const styles = StyleSheet.create({
   },
   rolesRow: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    marginVertical: 8,
+    alignItems: "center",
+    paddingVertical: 6,
   },
   rolBtn: {
     backgroundColor: "#222",
     borderRadius: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    marginHorizontal: 5,
   },
   rolBtnActive: { backgroundColor: "#4c5cff" },
   rolText: { color: "#aaa", fontWeight: "bold" },
@@ -326,12 +323,4 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   btnAddText: { color: "#fff", fontWeight: "bold" },
-  backBtn: {
-    backgroundColor: "#4c5cff",
-    borderRadius: 10,
-    padding: 12,
-    alignItems: "center",
-    marginTop: 20,
-  },
-  backText: { color: "white", fontWeight: "bold" },
 });

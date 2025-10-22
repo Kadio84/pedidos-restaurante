@@ -80,6 +80,7 @@ export default function LoginUsuarios({ navigation }) {
 
     if (!user) {
       Alert.alert("❌ Clave incorrecta", "Verifica e intenta nuevamente.");
+      setClave(""); // 🧹 Limpia el campo de clave automáticamente
       return;
     }
 
@@ -91,7 +92,7 @@ export default function LoginUsuarios({ navigation }) {
   const navegarPorRol = (rol) => {
     switch (rol) {
       case "admin":
-        navigation.replace("SeleccionMesa"); // Admin inicia aquí pero puede acceder a todo
+        navigation.replace("SeleccionMesa");
         break;
       case "mozo":
         navigation.replace("SeleccionMesa");
@@ -130,6 +131,7 @@ export default function LoginUsuarios({ navigation }) {
           returnKeyType="done"
           onSubmitEditing={iniciarSesion}
         />
+
         <TouchableOpacity style={styles.btn} onPress={iniciarSesion}>
           <Text style={styles.btnText}>Ingresar</Text>
         </TouchableOpacity>

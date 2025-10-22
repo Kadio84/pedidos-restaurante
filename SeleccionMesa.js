@@ -1,172 +1,160 @@
-// 📄 SeleccionMesa.js — sincroniza automáticamente con Firestore + botón de cerrar sesión
+// 📄 SeleccionMesa.js — versión moderna con botón Delivery arriba
 import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  ScrollView,
   Alert,
+  ScrollView,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { db } from "./firebaseConfig";
-import { doc, onSnapshot } from "firebase/firestore";
+import { collection, onSnapshot, query } from "firebase/firestore";
 
 export default function SeleccionMesa({ navigation }) {
   const [mesas, setMesas] = useState([]);
-  const [mozos, setMozos] = useState([]);
-  const [mesaSeleccionada, setMesaSeleccionada] = useState("");
-  const [mozoSeleccionado, setMozoSeleccionado] = useState("");
+  const [pedidosActivos, setPedidosActivos] = useState({});
+  const [usuario, setUsuario] = useState(null);
 
-  // 🧩 Escucha en tiempo real los cambios en CONFIG/GENERAL
+  // 🧠 Cargar usuario logueado
   useEffect(() => {
-    const ref = doc(db, "CONFIG", "GENERAL");
-
-    const unsubscribe = onSnapshot(
-      ref,
-      async (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          console.log("🔥 Configuración actualizada:", data);
-
-          const m = data.mesas || [];
-          const z = data.mozos || [];
-          const menu = data.menu || [];
-
-          setMesas(m);
-          setMozos(z);
-
-          // 💾 Guarda respaldo local
-          await AsyncStorage.setItem("MESAS", JSON.stringify(m));
-          await AsyncStorage.setItem("MOZOS", JSON.stringify(z));
-          await AsyncStorage.setItem("MENU", JSON.stringify(menu));
-        } else {
-          console.log("⚠️ No existe CONFIG/GENERAL, usando datos locales.");
-          const m = await AsyncStorage.getItem("MESAS");
-          const z = await AsyncStorage.getItem("MOZOS");
-          if (m) setMesas(JSON.parse(m));
-          if (z) setMozos(JSON.parse(z));
-        }
-      },
-      (error) => {
-        console.error("❌ Error escuchando CONFIG:", error);
-      }
-    );
-
-    return () => unsubscribe();
+    const cargarUsuario = async () => {
+      const data = await AsyncStorage.getItem("USUARIO_ACTUAL");
+      if (data) setUsuario(JSON.parse(data));
+    };
+    cargarUsuario();
   }, []);
 
-  // 🚀 Continuar
-  const continuar = () => {
-    if (!mesaSeleccionada || !mozoSeleccionado) {
-      Alert.alert("⚠️ Falta seleccionar", "Selecciona una mesa y un mozo.");
-      return;
-    }
-
-    navigation.navigate("Pedidos", {
-      mesa: mesaSeleccionada,
-      mozo: mozoSeleccionado,
+  // 🔄 Escuchar cambios de mesas desde Firestore
+  useEffect(() => {
+    const q = query(collection(db, "CONFIG"));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      snapshot.forEach((doc) => {
+        if (doc.id === "GENERAL") {
+          const data = doc.data();
+          setMesas(data.mesas || []);
+        }
+      });
     });
+    return unsubscribe;
+  }, []);
+
+  // 🔄 Escuchar pedidos activos
+  useEffect(() => {
+    const q = query(collection(db, "ORDERS"));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const activos = {};
+      snapshot.forEach((d) => {
+        const p = d.data();
+        if (p.status !== "entregado") {
+          activos[p.table] = p.status;
+        }
+      });
+      setPedidosActivos(activos);
+    });
+    return unsubscribe;
+  }, []);
+
+  const seleccionarMesa = (mesa) => {
+    const estado = pedidosActivos[mesa];
+    if (estado && estado !== "entregado") {
+      Alert.alert(
+        "🟥 Mesa ocupada",
+        `La ${mesa} ya tiene un pedido activo.`,
+        [
+          {
+            text: "📋 Ver Pedido",
+            onPress: () =>
+              navigation.navigate("VerPedidos", { filtroMesa: mesa }),
+          },
+          {
+            text: "➕ Nuevo Pedido",
+            onPress: () =>
+              navigation.navigate("Pedidos", {
+                mesa,
+                mozo: usuario?.nombre || "Desconocido",
+              }),
+          },
+          { text: "Cancelar", style: "cancel" },
+        ]
+      );
+    } else {
+      navigation.navigate("Pedidos", {
+        mesa,
+        mozo: usuario?.nombre || "Desconocido",
+      });
+    }
   };
 
-  // 🚪 Cerrar sesión
-  const cerrarSesion = async () => {
-    await AsyncStorage.removeItem("USUARIO_ACTUAL");
-    navigation.replace("LoginUsuarios");
+  const cerrarSesion = async (navigation) => {
+    Alert.alert("Cerrar sesión", "¿Seguro que deseas salir del sistema?", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Sí, salir",
+        style: "destructive",
+        onPress: async () => {
+          await AsyncStorage.removeItem("USUARIO_ACTUAL");
+          navigation.replace("LoginUsuarios");
+        },
+      },
+    ]);
   };
 
   return (
     <SafeAreaView style={styles.safe}>
-      {/* 🚪 Botón de cerrar sesión */}
-      <TouchableOpacity style={styles.logoutBtn} onPress={cerrarSesion}>
-        <Text style={styles.logoutText}>🚪</Text>
-      </TouchableOpacity>
-
-      {/* ⚙️ Ir a configuración */}
-      <TouchableOpacity
-        style={styles.settingsBtn}
-        onPress={() => navigation.navigate("ConfiguracionGeneral")}
-      >
-        <Text style={styles.settingsIcon}>⚙️</Text>
-      </TouchableOpacity>
-
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>Seleccionar Mesa</Text>
+        {/* 👨‍🍳 Mozo activo */}
+        {usuario && (
+          <Text style={styles.mozo}>👨‍🍳 Mozo: {usuario.nombre}</Text>
+        )}
+
+        {/* 🛵 Botón Delivery arriba */}
+        <View style={{ alignItems: "center", marginBottom: 20 }}>
+          <TouchableOpacity
+            style={styles.deliveryBtn}
+            onPress={() => navigation.navigate("Delivery")}
+          >
+            <Text style={styles.deliveryText}>🛵 Pedido Delivery</Text>
+          </TouchableOpacity>
+        </View>
 
         {/* 🪑 Mesas */}
-        <Text style={styles.subtitle}>🪑 Selecciona la mesa</Text>
         <View style={styles.grid}>
-          {mesas.length === 0 ? (
-            <Text style={styles.emptyText}>No hay mesas configuradas</Text>
-          ) : (
-            mesas.map((m, i) => (
+          {mesas.map((mesa, i) => {
+            const ocupada = pedidosActivos[mesa];
+            return (
               <TouchableOpacity
-                key={`${m}-${i}`}
+                key={`${mesa}-${i}`}
                 style={[
-                  styles.item,
-                  mesaSeleccionada === m && styles.itemSelected,
+                  styles.card,
+                  { backgroundColor: ocupada ? "#ff4c4c" : "#00c853" },
                 ]}
-                onPress={() => setMesaSeleccionada(m)}
+                onPress={() => seleccionarMesa(mesa)}
               >
-                <Text
-                  style={[
-                    styles.itemText,
-                    mesaSeleccionada === m && styles.itemTextSelected,
-                  ]}
-                >
-                  {m}
+                <Text style={styles.text}>{mesa}</Text>
+                <Text style={styles.subtext}>
+                  {ocupada ? "Ocupada" : "Libre"}
                 </Text>
               </TouchableOpacity>
-            ))
-          )}
+            );
+          })}
         </View>
 
-        {/* 👩‍🍳 Mozos */}
-        <Text style={styles.subtitle}>👩‍🍳 Selecciona el mozo</Text>
-        <View style={styles.grid}>
-          {mozos.length === 0 ? (
-            <Text style={styles.emptyText}>No hay mozos configurados</Text>
-          ) : (
-            mozos.map((z, i) => (
-              <TouchableOpacity
-                key={`${z}-${i}`}
-                style={[
-                  styles.item,
-                  mozoSeleccionado === z && styles.itemSelected,
-                ]}
-                onPress={() => setMozoSeleccionado(z)}
-              >
-                <Text
-                  style={[
-                    styles.itemText,
-                    mozoSeleccionado === z && styles.itemTextSelected,
-                  ]}
-                >
-                  {z}
-                </Text>
-              </TouchableOpacity>
-            ))
-          )}
-        </View>
-
-        {/* Botones principales */}
-        <TouchableOpacity style={styles.btn} onPress={continuar}>
-          <Text style={styles.btnText}>Continuar ➡️</Text>
+        {/* ⚙️ Configuración y salida */}
+        <TouchableOpacity
+          style={[styles.btn, { backgroundColor: "#4c5cff" }]}
+          onPress={() => navigation.navigate("ConfiguracionGeneral")}
+        >
+          <Text style={styles.btnText}>⚙️ Configuración</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.btn, { backgroundColor: "#2b2e50" }]}
-          onPress={() => navigation.navigate("VerPedidos")}
+          style={[styles.btn, { backgroundColor: "#ff4c4c" }]}
+          onPress={() => cerrarSesion(navigation)}
         >
-          <Text style={styles.btnText}>📋 Ver pedidos guardados</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.btn, { backgroundColor: "#ffaa00", marginTop: 10 }]}
-          onPress={() => navigation.navigate("HistorialPedidos")}
-        >
-          <Text style={styles.btnText}>📜 Ver historial de pedidos</Text>
+          <Text style={styles.btnText}>🚪 Salir</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
@@ -176,69 +164,70 @@ export default function SeleccionMesa({ navigation }) {
 // 🎨 Estilos
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#0b0d22" },
-  container: { padding: 16, alignItems: "center" },
+  container: {
+    padding: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   title: {
     color: "white",
     fontWeight: "bold",
-    fontSize: 20,
-    marginBottom: 12,
-    marginTop: 40,
+    fontSize: 22,
+    marginBottom: 4,
+    textAlign: "center",
   },
-  // ⚙️ Configuración (derecha)
-  settingsBtn: {
-    position: "absolute",
-    top: 10,
-    right: 15,
-    padding: 6,
-    zIndex: 10,
-  },
-  settingsIcon: { color: "#9cf", fontSize: 22 },
-
-  // 🚪 Cerrar sesión (izquierda)
-  logoutBtn: {
-    position: "absolute",
-    top: 10,
-    left: 15,
-    backgroundColor: "#ff4c4c",
-    borderRadius: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    zIndex: 10,
-  },
-  logoutText: { color: "white", fontWeight: "bold", fontSize: 16 },
-
-  subtitle: {
+  mozo: {
     color: "#9cf",
-    fontWeight: "bold",
+    marginBottom: 20,
     fontSize: 16,
-    marginTop: 20,
-    marginBottom: 8,
-    alignSelf: "flex-start",
+    textAlign: "center",
   },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "center",
-    marginBottom: 10,
   },
-  item: {
-    backgroundColor: "#1a1d33",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 10,
-    margin: 6,
-  },
-  itemSelected: { backgroundColor: "#4c5cff" },
-  itemText: { color: "white", fontWeight: "bold" },
-  itemTextSelected: { color: "white" },
-  btn: {
-    backgroundColor: "#4c5cff",
-    padding: 12,
-    borderRadius: 10,
-    marginTop: 15,
+  card: {
+    width: "40%",
+    height: 100,
+    margin: 10,
+    borderRadius: 12,
+    justifyContent: "center",
     alignItems: "center",
-    width: "90%",
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 3,
+    elevation: 4,
   },
-  btnText: { color: "white", fontWeight: "bold" },
-  emptyText: { color: "#888", marginVertical: 10, fontStyle: "italic" },
+  text: {
+    color: "white",
+    fontWeight: "bold",
+    fontSize: 22,
+  },
+  subtext: {
+    color: "#eee",
+    fontSize: 14,
+  },
+  btn: {
+    marginTop: 30,
+    borderRadius: 10,
+    padding: 12,
+    alignItems: "center",
+    width: "80%",
+  },
+  btnText: { color: "white", fontWeight: "bold", fontSize: 16 },
+  deliveryBtn: {
+    backgroundColor: "#4c5cff",
+    paddingVertical: 14,
+    paddingHorizontal: 30,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    width: "85%",
+  },
+  deliveryText: {
+    color: "white",
+    fontWeight: "bold",
+    fontSize: 16,
+  },
 });

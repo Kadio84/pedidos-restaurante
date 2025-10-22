@@ -1,13 +1,6 @@
-// 📄 HistorialPedidos.js — versión híbrida (solo hoy + búsqueda + filtro por fecha)
+// 📄 HistorialPedidos.js — versión con pedidos cancelados visibles
 import React, { useEffect, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  TextInput,
-} from "react-native";
+import {  View,  Text,  StyleSheet,  TouchableOpacity,  ScrollView,  TextInput,} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { db } from "./firebaseConfig";
@@ -30,15 +23,13 @@ export default function HistorialPedidos({ navigation }) {
   const [mostrarFechaFin, setMostrarFechaFin] = useState(false);
   const [total, setTotal] = useState(0);
 
-  // 🔄 Cargar pedidos entregados desde Firestore (por fecha o búsqueda)
+  // 🔄 Cargar pedidos (entregados y cancelados) desde Firestore
   useEffect(() => {
     let q;
 
-    // Si hay texto en búsqueda → mostrar todo el historial (sin límite de fechas)
     if (busqueda.trim() !== "") {
       q = query(collection(db, "HISTORIAL"), orderBy("deliveredAt", "desc"));
     } else {
-      // Si no hay búsqueda → mostrar solo los pedidos dentro del rango (por defecto: hoy)
       const inicio = new Date(fechaInicio);
       inicio.setHours(0, 0, 0, 0);
       const fin = new Date(fechaFin);
@@ -56,7 +47,10 @@ export default function HistorialPedidos({ navigation }) {
       const data = snapshot.docs.map((d) => d.data());
       setPedidos(data);
 
-      const totalVentas = data.reduce((sum, p) => sum + (p.total || 0), 0);
+      // 💰 Solo sumar los entregados (no los cancelados)
+      const totalVentas = data
+        .filter((p) => p.status !== "cancelado")
+        .reduce((sum, p) => sum + (p.total || 0), 0);
       setTotal(totalVentas);
     });
 
@@ -78,7 +72,7 @@ export default function HistorialPedidos({ navigation }) {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>📜 Historial de Pedidos Entregados</Text>
+        <Text style={styles.title}>📜 Historial de Pedidos</Text>
 
         {/* 🔍 Buscar */}
         <View style={styles.searchContainer}>
@@ -146,14 +140,18 @@ export default function HistorialPedidos({ navigation }) {
           📅 Pedidos: {filtrados.length} — 💰 Total vendido: S/ {total.toFixed(2)}
         </Text>
 
-        {/* 📦 Lista de pedidos */}
+        {/* 📦 Lista */}
         {filtrados.length === 0 ? (
-          <Text style={styles.empty}>
-            No hay pedidos entregados en este rango de fechas.
-          </Text>
+          <Text style={styles.empty}>No hay pedidos en este rango de fechas.</Text>
         ) : (
           filtrados.map((p, i) => (
-            <View key={`${p.numeroPedido}-${i}`} style={styles.card}>
+            <View
+              key={`${p.numeroPedido}-${i}`}
+              style={[
+                styles.card,
+                p.status === "cancelado" && styles.canceladoCard,
+              ]}
+            >
               <Text style={styles.header}>
                 🧾 {p.numeroPedido} | 🪑 {p.table} | 👨‍🍳 {p.waiter}
               </Text>
@@ -161,9 +159,28 @@ export default function HistorialPedidos({ navigation }) {
                 🕒{" "}
                 {p.deliveredAt
                   ? new Date(p.deliveredAt).toLocaleString()
+                  : p.canceledAt
+                  ? new Date(p.canceledAt).toLocaleString()
                   : "Sin fecha"}
               </Text>
-              <Text style={styles.totalPedido}>
+
+              <Text
+                style={[
+                  styles.estado,
+                  p.status === "cancelado"
+                    ? styles.estadoCancelado
+                    : styles.estadoEntregado,
+                ]}
+              >
+                {p.status === "cancelado" ? "❌ Cancelado" : "✅ Entregado"}
+              </Text>
+
+              <Text
+                style={[
+                  styles.totalPedido,
+                  p.status === "cancelado" && { color: "#ff7777" },
+                ]}
+              >
                 💵 Total: S/ {p.total?.toFixed(2) || "0.00"}
               </Text>
 
@@ -249,8 +266,16 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 12,
   },
+  canceladoCard: {
+    backgroundColor: "#2a0b0b",
+    borderColor: "#ff4444",
+    borderWidth: 1,
+  },
   header: { color: "#9cf", fontWeight: "bold", marginBottom: 4 },
   date: { color: "#aaa", fontSize: 12, marginBottom: 4 },
+  estado: { fontWeight: "bold", fontSize: 14, marginBottom: 4 },
+  estadoEntregado: { color: "#00ff88" },
+  estadoCancelado: { color: "#ff7777" },
   totalPedido: { color: "#00ff88", fontWeight: "bold", marginBottom: 6 },
   item: { color: "white", marginLeft: 10 },
   btn: {

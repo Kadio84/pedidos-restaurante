@@ -1,28 +1,26 @@
+// 📄 VerPedidos.js — versión con botón Cancelar Pedido y Entregado + hora/fecha visible
 import React, { useEffect, useState, useRef } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Alert,
-  TextInput,
-  Platform,
-  Vibration,
-} from "react-native";
+import {  View,  Text,  StyleSheet,  TouchableOpacity,  ScrollView,  Alert,  TextInput,  Platform,  Vibration,} from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Audio } from "expo-av";
 import { db } from "./firebaseConfig";
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  onSnapshot,
-  updateDoc,
-  setDoc,
-} from "firebase/firestore";
+import {  collection,  deleteDoc,  doc,  getDocs,getDoc,  onSnapshot,  updateDoc,  setDoc,} from "firebase/firestore";
+
+// 🕒 Formatear hora y fecha
+function formatHora(iso) {
+  if (!iso) return "";
+  const f = new Date(iso);
+  const hora = f.toLocaleTimeString("es-PE", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+  const fecha = `${String(f.getDate()).padStart(2, "0")}/${String(
+    f.getMonth() + 1
+  ).padStart(2, "0")}/${f.getFullYear()}`;
+  return `${hora} — ${fecha}`;
+}
 
 // 🔧 Alerta compatible con móvil y web
 const showConfirm = (titulo, mensaje, onConfirm) => {
@@ -64,17 +62,14 @@ export default function VerPedidos({ navigation }) {
     };
   }, []);
 
-  // 🔄 Escuchar cambios en Firestore
+  // 🔄 Escuchar cambios en Firestore (ordenados por hora más reciente)
   useEffect(() => {
     const q = collection(db, "ORDERS");
     const unsubscribe = onSnapshot(q, async (snapshot) => {
       try {
         const cloudOrders = snapshot.docs.map((d) => d.data());
-
-        // 🔹 Guardar localmente
         await AsyncStorage.setItem("ORDERS", JSON.stringify(cloudOrders));
 
-        // 🔹 Quitar duplicados
         const vistos = new Set();
         const unicos = cloudOrders.filter((p) => {
           if (vistos.has(p.numeroPedido)) return false;
@@ -82,15 +77,18 @@ export default function VerPedidos({ navigation }) {
           return true;
         });
 
-        // 🔹 Ordenar
         const prioridad = { pendiente: 1, "en preparación": 2, listo: 3 };
         const ordenados = unicos
           .filter((p) => p.status !== "entregado")
-          .sort(
-            (a, b) => (prioridad[a.status] || 99) - (prioridad[b.status] || 99)
-          );
+          .sort((a, b) => {
+            const pa = prioridad[a.status] || 99;
+            const pb = prioridad[b.status] || 99;
+            // 🕒 ordenar además por hora (más nuevos primero)
+            const ta = new Date(b.updatedAt || b.createdAt || 0);
+            const tb = new Date(a.updatedAt || a.createdAt || 0);
+            return pa - pb || ta - tb;
+          });
 
-        // 🔔 Detectar cambios a "listo"
         ordenados.forEach((pedido) => {
           const prevStatus = lastStatuses.current[pedido.numeroPedido];
           if (prevStatus && prevStatus !== pedido.status) {
@@ -168,6 +166,22 @@ export default function VerPedidos({ navigation }) {
         deliveredAt: now,
       });
 
+      // 🔁 Restaurar stock de los productos cancelados
+      try {
+        const colName = pedido.table === "DELIVERY" ? "MENU" : "MENU"; // puedes ajustar si usas MENU_DOMINGO
+      for (const item of pedido.cart) {
+        const ref = doc(db, colName, item.id);
+        const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const data = snap.data();
+        const nuevoStock = (data.stock || 0) + (item.qty || 0);
+      await updateDoc(ref, { stock: nuevoStock });
+    }
+  }
+} catch (e) {
+  console.error("Error restaurando stock cancelado:", e);
+}
+
       await deleteDoc(ref);
 
       const nuevos = orders.filter((o) => o.numeroPedido !== numeroPedido);
@@ -175,15 +189,92 @@ export default function VerPedidos({ navigation }) {
       setOrders(nuevos);
       setFilteredOrders(nuevos);
 
-      Alert.alert(
-        "✅ Pedido entregado",
-        `El pedido ${numeroPedido} fue movido al historial.`
-      );
+      Alert.alert("✅ Pedido entregado", `El pedido ${numeroPedido} fue movido al historial.`);
     } catch (error) {
       console.error("Error moviendo pedido:", error);
       Alert.alert("⚠️ Error", "No se pudo mover el pedido al historial.");
     }
   };
+
+  // ❌ Cancelar pedido (solo si está pendiente)
+const cancelarPedido = async (numeroPedido) => {
+  const pedido = orders.find((o) => o.numeroPedido === numeroPedido);
+  if (!pedido) return;
+
+  if (pedido.status !== "pendiente") {
+    Alert.alert("⚠️ No permitido", "Solo puedes cancelar pedidos pendientes.");
+    return;
+  }
+
+  showConfirm(
+    "Cancelar pedido",
+    `¿Estás seguro de cancelar el pedido ${numeroPedido}?`,
+    async () => {
+      try {
+        const ref = doc(db, "ORDERS", numeroPedido);
+        const now = new Date().toISOString();
+
+        // 🧾 Mover al historial
+        await setDoc(doc(db, "HISTORIAL", numeroPedido), {
+          ...pedido,
+          status: "cancelado",
+          canceledAt: now,
+        });
+
+        await deleteDoc(ref);
+
+       // 🔁 Restaurar stock (platos normales y piezas de broaster)
+try {
+  for (const item of pedido.cart || []) {
+    // 1️⃣ Si el plato es de broaster / mostribroster / salchibroster
+    if (["Broaster", "Mostribroster", "Salchibroster"].includes(item.category)) {
+      const lower = item.name.toLowerCase();
+      let pieza = "";
+      if (lower.includes("alita")) pieza = "alita";
+      else if (lower.includes("pierna")) pieza = "pierna";
+      else if (lower.includes("encuentro")) pieza = "encuentro";
+      else if (lower.includes("pecho")) pieza = "pecho";
+
+      if (pieza) {
+        const refPieza = doc(db, "STOCK_PIEZAS", pieza);
+        const snapPieza = await getDoc(refPieza);
+        if (snapPieza.exists()) {
+          const data = snapPieza.data();
+          const nuevoStock = (data.stock || 0) + (item.qty || 0);
+          await updateDoc(refPieza, { stock: nuevoStock });
+        }
+      }
+    } else {
+      // 2️⃣ Caso general: platos del menú
+      const colName = "MENU";
+      const refItem = doc(db, colName, item.id);
+      const snap = await getDoc(refItem);
+      if (snap.exists()) {
+        const data = snap.data();
+        const nuevoStock = (data.stock || 0) + (item.qty || 0);
+        await updateDoc(refItem, { stock: nuevoStock });
+      }
+    }
+  }
+} catch (e) {
+  console.error("Error devolviendo stock:", e);
+}
+
+
+        const nuevos = orders.filter((o) => o.numeroPedido !== numeroPedido);
+        await AsyncStorage.setItem("ORDERS", JSON.stringify(nuevos));
+        setOrders(nuevos);
+        setFilteredOrders(nuevos);
+
+        Alert.alert("❌ Pedido cancelado", `El pedido ${numeroPedido} fue cancelado y el stock restaurado.`);
+      } catch (error) {
+        console.error("Error cancelando pedido:", error);
+        Alert.alert("⚠️ Error", "No se pudo cancelar el pedido.");
+      }
+    }
+  );
+};
+
 
   const limpiarBusqueda = () => setBusqueda("");
 
@@ -241,6 +332,11 @@ export default function VerPedidos({ navigation }) {
                 🧾 {order.numeroPedido} | 🪑 {order.table} | 👩‍🍳 {order.waiter}
               </Text>
 
+              {/* 🕒 Hora y fecha */}
+              <Text style={styles.hora}>
+                🕒 {formatHora(order.updatedAt || order.createdAt)}
+              </Text>
+
               <Text
                 style={[
                   styles.status,
@@ -258,7 +354,6 @@ export default function VerPedidos({ navigation }) {
                 💰 Total: S/ {order.total?.toFixed(2) || "0.00"}
               </Text>
 
-              {/* 🧾 Mostrar detalle de productos */}
               {Array.isArray(order.cart) && order.cart.length > 0 && (
                 <View style={{ marginTop: 8 }}>
                   {order.cart.map((item, i) => (
@@ -270,6 +365,32 @@ export default function VerPedidos({ navigation }) {
               )}
 
               <View style={styles.actions}>
+                {(order.status === "pendiente" ||
+                  order.status === "en preparación") && (
+                  <TouchableOpacity
+                    style={[styles.btn, { backgroundColor: "#4c5cff" }]}
+                    onPress={() =>
+                      navigation.navigate("Pedidos", { pedidoEditar: order })
+                    }
+                  >
+                    <Text style={[styles.btnText, { color: "white" }]}>
+                      ✏️ Editar
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {(order.status === "pendiente" ||
+                  order.status === "en preparación") && (
+                  <TouchableOpacity
+                    style={[styles.btn, { backgroundColor: "#ff4c4c" }]}
+                    onPress={() => cancelarPedido(order.numeroPedido)}
+                  >
+                    <Text style={[styles.btnText, { color: "white" }]}>
+                      ❌ Cancelar
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
                 {order.status === "listo" && (
                   <TouchableOpacity
                     style={[styles.btn, { backgroundColor: "#00ff88" }]}
@@ -342,6 +463,12 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   headerText: { color: "#9cf", fontWeight: "bold" },
+  hora: {
+    color: "#bbb",
+    fontSize: 13,
+    fontStyle: "italic",
+    marginTop: 2,
+  },
   status: { marginTop: 4, fontWeight: "bold", fontSize: 14 },
   statusPendiente: { color: "#ffcc00" },
   statusPreparacion: { color: "#00bfff" },
